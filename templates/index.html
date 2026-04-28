@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Cricket Highlights Tool</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 40px auto;
+        }
+
+        canvas {
+            border: 2px solid #333;
+            max-width: 100%;
+            cursor: crosshair;
+        }
+
+        button {
+            margin-top: 12px;
+            padding: 10px 16px;
+        }
+    </style>
+</head>
+<body>
+    <h2>Cricket Highlights Tool</h2>
+
+    <p>1. Choose your video</p>
+    <input type="file" id="videoInput" accept="video/*" required />
+
+    <p>2. Draw a box around the bowler's run-up area</p>
+    <canvas id="canvas"></canvas>
+
+    <br />
+
+    <button id="processBtn" disabled>Upload & Process</button>
+
+    <p id="status"></p>
+    <a id="downloadLink" style="display:none;">Download Highlights</a>
+
+    <video id="video" style="display:none;" muted></video>
+
+    <script>
+        const videoInput = document.getElementById("videoInput");
+        const video = document.getElementById("video");
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d");
+        const processBtn = document.getElementById("processBtn");
+        const status = document.getElementById("status");
+        const downloadLink = document.getElementById("downloadLink");
+
+        let selectedFile = null;
+        let isDrawing = false;
+        let startX = 0;
+        let startY = 0;
+        let currentRect = null;
+        let videoWidth = 0;
+        let videoHeight = 0;
+
+        videoInput.addEventListener("change", () => {
+            selectedFile = videoInput.files[0];
+            if (!selectedFile) return;
+
+            const url = URL.createObjectURL(selectedFile);
+            video.src = url;
+
+            video.addEventListener("loadedmetadata", () => {
+                video.currentTime = 0.1;
+            }, { once: true });
+
+            video.addEventListener("seeked", () => {
+                videoWidth = video.videoWidth;
+                videoHeight = video.videoHeight;
+
+                canvas.width = videoWidth;
+                canvas.height = videoHeight;
+
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+                status.innerText = "Draw the ROI around the bowler's run-up area.";
+            }, { once: true });
+        });
+
+        canvas.addEventListener("mousedown", (e) => {
+            if (!selectedFile) return;
+
+            const pos = getMousePos(e);
+            startX = pos.x;
+            startY = pos.y;
+            isDrawing = true;
+        });
+
+        canvas.addEventListener("mousemove", (e) => {
+            if (!isDrawing) return;
+
+            const pos = getMousePos(e);
+            const width = pos.x - startX;
+            const height = pos.y - startY;
+
+            redrawCanvas();
+
+            ctx.strokeStyle = "lime";
+            ctx.lineWidth = 4;
+            ctx.strokeRect(startX, startY, width, height);
+        });
+
+        canvas.addEventListener("mouseup", (e) => {
+            if (!isDrawing) return;
+
+            const pos = getMousePos(e);
+            isDrawing = false;
+
+            const x1 = Math.min(startX, pos.x);
+            const y1 = Math.min(startY, pos.y);
+            const x2 = Math.max(startX, pos.x);
+            const y2 = Math.max(startY, pos.y);
+
+            currentRect = { x1, y1, x2, y2 };
+
+            redrawCanvas();
+            ctx.strokeStyle = "lime";
+            ctx.lineWidth = 4;
+            ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+            processBtn.disabled = false;
+            status.innerText = "ROI selected. Ready to process.";
+        });
+
+        processBtn.addEventListener("click", async () => {
+            if (!selectedFile || !currentRect) {
+                alert("Please choose a video and draw an ROI first.");
+                return;
+            }
+
+            const roi_x1 = currentRect.x1 / canvas.width;
+            const roi_y1 = currentRect.y1 / canvas.height;
+            const roi_x2 = currentRect.x2 / canvas.width;
+            const roi_y2 = currentRect.y2 / canvas.height;
+
+            const formData = new FormData();
+            formData.append("file", selectedFile);
+            formData.append("roi_x1", roi_x1);
+            formData.append("roi_y1", roi_y1);
+            formData.append("roi_x2", roi_x2);
+            formData.append("roi_y2", roi_y2);
+
+            status.innerText = "Uploading and processing... this may take a while.";
+            processBtn.disabled = true;
+
+            const response = await fetch("/upload", {
+                method: "POST",
+                body: formData
+            });
+
+            const data = await response.json();
+
+            status.innerText = "Done!";
+            downloadLink.href = data.download_url;
+            downloadLink.style.display = "block";
+            downloadLink.innerText = "Download Highlights";
+
+            processBtn.disabled = false;
+        });
+
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+
+            return {
+                x: (e.clientX - rect.left) * (canvas.width / rect.width),
+                y: (e.clientY - rect.top) * (canvas.height / rect.height)
+            };
+        }
+
+        function redrawCanvas() {
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        }
+    </script>
+</body>
+</html>
